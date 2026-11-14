@@ -2,7 +2,7 @@
 Milestone 1 prototype on the Mueller-Brown toy system:
 python run_toy.py --epochs 20       #Quick run
 python run_toy.py                   #Default run
-load_data('toy'),muller_brown_potential(x),muller_brown_force(x) are taken from teammates' code
+load_data('toy'),mueller_brown_potential(x),mueller_brown_force(x) are taken from teammates' code
 until those exist, `standin.py` provides them.
 """
 import argparse
@@ -11,11 +11,8 @@ import numpy as np
 import torch
 import matplotlib.pyplot as plt
 
-try:                                                    # teammates' implementation
-    from mueller_brown import mueller_brown_potential, mueller_brown_force
-except ImportError:                                     # temporary stand-in
-    from standin import load_data, muller_brown_potential, muller_brown_force
-    print("note: using standin.py (teammates' `data` module not found)")
+from data import load_data
+from mueller_brown import mueller_brown_potential, mueller_brown_force
 
 import viz
 from model import (Model, Normalizer, collect, train, sample_iid, check_units,
@@ -61,8 +58,9 @@ def main():
     half = len(ref_np) // 2
     print(f"PMF error generated vs reference : {pmf_error(ref_np, gen_np, ranges):.3f}")
     print(f"PMF error noise floor (half/half): {pmf_error(ref_np[:half], ref_np[half:], ranges):.3f}")
+    cpu = lambda f: (lambda x: f(x.cpu()).to(x.device))
     chk = check_units(model, norm, x_phys[:5000].to(dev), a.kT,
-                      _brown_potential, _brown_force)
+                      cpu(mueller_brown_potential), cpu(mueller_brown_force))
     print("units check vs analytic potential/force:",
           {k: round(v, 3) for k, v in chk.items()})
 
