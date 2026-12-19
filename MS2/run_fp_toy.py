@@ -16,7 +16,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "MS1")]
 
 from data import load_data
 from model import Model, Normalizer, collect
-from MS2.fokker_planck import train_fp, fp_error_curve
+from fokker_planck import train_fp, fp_error_curve
 
 TS = [2e-3, 5e-3, 1e-2, 3e-2, 0.1, 0.3, 0.6, 0.9]
 
