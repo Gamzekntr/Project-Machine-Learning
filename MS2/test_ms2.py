@@ -11,8 +11,8 @@ torch.set_default_dtype(torch.float64)
 torch.manual_seed(0)
 
 from model import Model
-from MS2.rotations import random_rotation, random_rotation_matrices, equivariance_error
-from MS2.fokker_planck import fokker_planck_residual, dsm_fp_loss
+from rotations import random_rotation, random_rotation_matrices, equivariance_error
+from fokker_planck import fokker_planck_residual, dsm_fp_loss
 
 
 class GaussianModel(torch.nn.Module):
