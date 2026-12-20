@@ -88,12 +88,24 @@ def main():
     extent = (lo[0] - pad[0], hi[0] + pad[0], lo[1] - pad[1], hi[1] + pad[1])
     rng = ((extent[0], extent[1]), (extent[2], extent[3]))
 
+    def finite(s):
+        return s[torch.isfinite(s).all(-1)].numpy()
+
+    def row(label, p_samples, q_samples):
+        print(f"{label:24s}{pmf_error(p_samples, q_samples, range=rng):10.3f}"
+              f"{js_distance(p_samples, q_samples, range=rng):10.4f}")
+
+    ref_np = finite(ref)
     print(f"\n{'':24s}{'PMF err':>10s}{'JS':>10s}   (vs reference data)")
     for k, s in {**sims, **iids}.items():
-        if k.startswith("Reference"):
-            continue
-        s = s[torch.isfinite(s).all(-1)].numpy()
-        print(f"{k:24s}{pmf_error(s, ref.numpy(), range=rng):10.3f}{js_distance(s, ref.numpy(), range=rng):10.4f}")
+        if not k.startswith("Reference"):
+            row(k, finite(s), ref_np)
+
+    # consistency: does Langevin simulation recover the same distribution as
+    # diffusion sampling for the SAME model?  p(x) vs p_0(x), Eq. 7
+    print(f"\n{'':24s}{'PMF err':>10s}{'JS':>10s}   (sim vs own iid = consistency)")
+    for name in names:
+        row(name, finite(sims[f"Sim: {name}"]), finite(iids[f"iid: {name}"]))
 
     datasets = {**sims, **iids}
     datasets = {k: v[torch.isfinite(v).all(-1)].float() for k, v in datasets.items()}
