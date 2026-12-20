@@ -6,6 +6,7 @@ Energy-based diffusion models for molecular sampling and simulation
 | Folder | Content |
 |---|---|
 | [`MS1/`](MS1/) | **Milestone 1: Data and Prototype**, the submitted code. See [`MS1/README.md`](MS1/README.md) for how to run it. |
+| [`MS2/`](MS2/) | **Milestone 2**: Fokker–Planck regularization, graph transformer, rotations. See [`MS2/README.md`](MS2/README.md) for how to run it. |
 | `Learning/` | Personal learning notebooks (not part of the submission) |
 | `report/` | Report figures |
 

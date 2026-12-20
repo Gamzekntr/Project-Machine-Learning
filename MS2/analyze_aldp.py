@@ -5,25 +5,46 @@ python MS2/analyze_aldp.py --models aldp_rot.pt aldp_norot.pt --names "with rota
 1. Training curves                         -> aldp_loss.png
 2. Ramachandran plot of samples vs data    -> aldp_ramachandran.png  (+ JS / PMF error table)
 3. Equivariance error ||s(Rx) - R s(x)|| / ||s(x)|| at several diffusion times
+4. Chirality: fraction of molecules with the same handedness as the data (L-alanine)
+5. Bond lengths: how far the bonds are from the data
 """
 import argparse
 import pathlib
 import sys
 
 import matplotlib.pyplot as plt
+import numpy as np
 import torch
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "MS1")]
 
 import viz
-from data import get_split
+from data import get_split, load_aldp_arrays
 from dihedrals import compute_dihedrals
 from graph_transformer import GraphTransformer
 from metrics import js_distance, pmf_error
 from rotations import equivariance_error
 
 EQUIVARIANCE_TIMES = [1e-3, 1e-2, 0.1, 0.5, 1.0]
+
+# Atoms around the chiral centre Calpha. Two atoms are called "C", so we use indices:
+# 6 = N, 8 = CA, 14 = C (the carbonyl carbon bonded to CA), 10 = CB.
+N, CA, C, CB = 6, 8, 14, 10
+
+
+def chirality(x):
+    """Signed volume of the three bonds CA->N, CA->C, CA->CB (triple product).
+    The sign tells the handedness: a mirror image has the opposite sign. x: (n, 22, 3)."""
+    x = torch.as_tensor(x)
+    a, b, c = x[:, N] - x[:, CA], x[:, C] - x[:, CA], x[:, CB] - x[:, CA]
+    return (a * torch.cross(b, c, dim=1)).sum(dim=1)
+
+
+def bond_lengths(x, bonds):
+    """Length of every bond, shape (n, n_bonds), in the same unit as x."""
+    x = torch.as_tensor(x)
+    return (x[:, bonds[:, 0]] - x[:, bonds[:, 1]]).norm(dim=-1)
 
 
 def load_checkpoint(path):
@@ -86,6 +107,26 @@ def main():
             X = test[:a.n_eq] / ck["scale"]
             row += f"{equivariance_error(model, X, t):22.4f}"
         print(row)
+
+    # 4) Chirality: the data contains only one handedness (L-alanine). We count how many
+    #    molecules have the same sign of the signed volume as the data.
+    data_sign = torch.sign(chirality(test)).mode().values
+    print("\nchirality: fraction of molecules with the same handedness as the data")
+    print(f"{'Data (test)':28s}{(torch.sign(chirality(test)) == data_sign).float().mean():8.3f}")
+    for name, (_, ck) in models.items():
+        same = (torch.sign(chirality(ck["samples_nm"])) == data_sign).float().mean()
+        print(f"{name:28s}{same:8.3f}")
+
+    # 5) Bond lengths: difference to the mean bond length in the data, in Angstrom.
+    #    "off" = fraction of bonds that are more than 0.1 Angstrom away from the data mean.
+    bonds = torch.as_tensor(load_aldp_arrays()["bonds"])
+    ref_mean = bond_lengths(test, bonds).mean(dim=0)
+    print("\nbond lengths vs. data mean (Angstrom)")
+    print(f"{'':28s}{'mean |error|':>14s}{'max |error|':>13s}{'off > 0.1':>11s}")
+    sets = {"Data (test)": test, **{name: ck["samples_nm"] for name, (_, ck) in models.items()}}
+    for name, x in sets.items():
+        err = 10 * (bond_lengths(x, bonds) - ref_mean).abs()   # nm -> Angstrom
+        print(f"{name:28s}{err.mean():14.3f}{err.max():13.3f}{(err > 0.1).float().mean():11.3f}")
 
 
 if __name__ == "__main__":
