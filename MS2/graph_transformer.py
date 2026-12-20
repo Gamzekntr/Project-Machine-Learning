@@ -125,10 +125,13 @@ class GraphTransformer(nn.Module):
     n_heads:      number of attention heads (hidden_dim must be divisible by it)
     n_layers:     number of transformer blocks
     atom_types:   integer type of every atom in the molecule, shape (n_atoms,)
+    beta_min, beta_max: VP-SDE noise schedule, same as in model.Model
     """
 
-    def __init__(self, n_atom_types, hidden_dim=128, n_heads=4, n_layers=3, atom_types=None):
+    def __init__(self, n_atom_types, hidden_dim=128, n_heads=4, n_layers=3, atom_types=None,
+                 beta_min=0.1, beta_max=20.0):
         super().__init__()
+        self.beta_min, self.beta_max = beta_min, beta_max
         if atom_types is None:
             raise ValueError("atom_types is required, e.g. from atom_types_from_elements(...)")
         atom_types = torch.as_tensor(atom_types, dtype=torch.long)
@@ -143,3 +146,61 @@ class GraphTransformer(nn.Module):
 
         # n_layers transformer blocks, applied one after another.
         self.blocks = nn.ModuleList([TransformerBlock(hidden_dim, n_heads) for _ in range(n_layers)])
+
+        # Turns the (x, y, z) position of each atom into a vector of size hidden_dim.
+        self.position_layer = nn.Linear(3, hidden_dim)
+
+        # After the blocks, each atom's features become one number: its energy.
+        self.energy_head = nn.Sequential(
+            nn.LayerNorm(hidden_dim),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.SiLU(),
+            # No bias: a constant added to the energy does not change the score
+            # (its gradient is zero), so the bias could never be learned.
+            nn.Linear(hidden_dim, 1, bias=False),
+        )
+
+    def energy(self, X, t):
+        """E_theta(x, t), shape (N,). X: (N, n_atoms, 3), t: a number or shape (N,)."""
+        N = X.shape[0]
+        t = torch.as_tensor(t, dtype=X.dtype, device=X.device).expand(N)
+
+        # 1) Center the molecule: subtract its mean position.
+        #    Then moving the whole molecule does not change the energy.
+        x = X - X.mean(dim=1, keepdim=True)                     # (N, n_atoms, 3)
+
+        # 2) Build the input features of every atom by adding three vectors:
+        #    what the atom is, where it is, and the diffusion time.
+        h_atom = self.atom_embedding(self.atom_types)           # (n_atoms, hidden_dim)
+        h_pos = self.position_layer(x)                          # (N, n_atoms, hidden_dim)
+        h_time = self.time_embedding(t)                         # (N, hidden_dim)
+        h = h_pos + h_atom[None, :, :] + h_time[:, None, :]     # (N, n_atoms, hidden_dim)
+
+        # 3) Let the atoms exchange information through the transformer blocks.
+        for block in self.blocks:
+            h = block(h)
+
+        # 4) One energy per atom, then add them up to get the energy of the molecule.
+        atom_energies = self.energy_head(h).squeeze(-1)         # (N, n_atoms)
+        return atom_energies.sum(dim=1)                         # (N,)
+
+    def forward(self, X, t, create_graph=True):
+        """Score s_theta(x, t) = -grad_x E_theta(x, t), shape (N, n_atoms, 3).
+
+        create_graph=True keeps the graph of the gradient, so the training loss
+        (which uses the score) can be differentiated w.r.t. the weights.
+        Use create_graph=False for sampling / simulation, which is faster.
+        """
+        with torch.enable_grad():   # we need gradients even inside torch.no_grad()
+            x = X if X.requires_grad else X.detach().requires_grad_(True)
+            grad, = torch.autograd.grad(self.energy(x, t).sum(), x, create_graph=create_graph)
+        return -grad
+
+    # VP-SDE noise schedule, same as model.Model, so the losses in
+    # fokker_planck.py work with this model without changes.
+    def beta(self, t):
+        return self.beta_min + t * (self.beta_max - self.beta_min)
+
+    def marginal(self, t):
+        ib = self.beta_min * t + 0.5 * (self.beta_max - self.beta_min) * t ** 2
+        return torch.exp(-0.5 * ib), torch.sqrt(1 - torch.exp(-ib))
