@@ -49,6 +49,74 @@ class TimeEmbedding(nn.Module):
         return self.mlp(features)                        # (N, hidden_dim)
 
 
+class MultiHeadSelfAttention(nn.Module):
+    """Every atom looks at every other atom and collects information from them.
+
+    For one head:
+        q_i = W_q h_i,  k_j = W_k h_j,  v_j = W_v h_j
+        weight_ij = softmax_j( q_i . k_j / sqrt(head_dim) )
+        out_i     = sum_j weight_ij * v_j
+    With several heads, each head does this on its own slice of the features,
+    so different heads can focus on different things.
+    """
+
+    def __init__(self, hidden_dim, n_heads):
+        super().__init__()
+        if hidden_dim % n_heads != 0:
+            raise ValueError(f"hidden_dim ({hidden_dim}) must be divisible by n_heads ({n_heads})")
+        self.n_heads = n_heads
+        self.head_dim = hidden_dim // n_heads
+        self.query = nn.Linear(hidden_dim, hidden_dim)
+        self.key = nn.Linear(hidden_dim, hidden_dim)
+        self.value = nn.Linear(hidden_dim, hidden_dim)
+        self.output = nn.Linear(hidden_dim, hidden_dim)
+
+    def split_heads(self, x):
+        # (N, n_atoms, hidden_dim) -> (N, n_heads, n_atoms, head_dim)
+        N, n_atoms, _ = x.shape
+        return x.reshape(N, n_atoms, self.n_heads, self.head_dim).transpose(1, 2)
+
+    def forward(self, h):
+        N, n_atoms, hidden_dim = h.shape
+        q = self.split_heads(self.query(h))
+        k = self.split_heads(self.key(h))
+        v = self.split_heads(self.value(h))
+
+        scores = q @ k.transpose(-2, -1) / math.sqrt(self.head_dim)   # (N, n_heads, n_atoms, n_atoms)
+        weights = torch.softmax(scores, dim=-1)                         # each row sums to 1
+        out = weights @ v                                               # (N, n_heads, n_atoms, head_dim)
+
+        # Put the heads back together: -> (N, n_atoms, hidden_dim)
+        out = out.transpose(1, 2).reshape(N, n_atoms, hidden_dim)
+        return self.output(out)
+
+
+class TransformerBlock(nn.Module):
+    """One layer: self-attention, then an MLP applied to each atom separately.
+
+    Both parts use a residual connection (h = h + ...) and LayerNorm, which
+    keeps training stable when we stack several blocks.
+    We use SiLU instead of ReLU because the model must be smooth: the score is a
+    derivative of the energy, and training differentiates the score once more.
+    """
+
+    def __init__(self, hidden_dim, n_heads):
+        super().__init__()
+        self.norm1 = nn.LayerNorm(hidden_dim)
+        self.attention = MultiHeadSelfAttention(hidden_dim, n_heads)
+        self.norm2 = nn.LayerNorm(hidden_dim)
+        self.mlp = nn.Sequential(
+            nn.Linear(hidden_dim, 2 * hidden_dim),
+            nn.SiLU(),
+            nn.Linear(2 * hidden_dim, hidden_dim),
+        )
+
+    def forward(self, h):
+        h = h + self.attention(self.norm1(h))   # atoms exchange information
+        h = h + self.mlp(self.norm2(h))         # each atom updates its own features
+        return h
+
+
 class GraphTransformer(nn.Module):
     """Energy-based model E_theta(x, t) built from a graph transformer.
 
@@ -72,3 +140,6 @@ class GraphTransformer(nn.Module):
         self.atom_embedding = nn.Embedding(n_atom_types, hidden_dim)
         # The diffusion time t also becomes a vector of size hidden_dim.
         self.time_embedding = TimeEmbedding(hidden_dim)
+
+        # n_layers transformer blocks, applied one after another.
+        self.blocks = nn.ModuleList([TransformerBlock(hidden_dim, n_heads) for _ in range(n_layers)])
