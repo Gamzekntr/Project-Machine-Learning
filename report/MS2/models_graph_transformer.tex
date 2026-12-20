@@ -1,0 +1,78 @@
+\subsection{Graph transformer}
+
+\paragraph{Architecture.}
+The graph transformer replaces the MLP of Milestone~1 for all-atom Alanine Dipeptide (22 atoms,
+66 coordinates). The molecule is a fully connected graph in which every atom is a node.
+Each node starts with the sum of three vectors of size 64: a learned embedding of its atom type, a
+linear map of its centered Cartesian position, and an embedding of the diffusion time. We give
+each of the 22 atoms its own type rather than one type per element. With only C, H, N and O the
+model could not tell apart, for example, the hydrogens of the two methyl groups. The model has no
+explicit edge features. Information between atoms flows only through self-attention, which
+computes the weight between two atoms from their node features. Pairwise geometry such as bond
+lengths therefore has to be inferred from the absolute positions.
+
+The time $t$ is written as $\sin(\omega_k t)$ and $\cos(\omega_k t)$ for 16 fixed frequencies
+$\omega_k$, log-spaced between 1 and 100. A two-layer MLP maps these to 64 dimensions, and the
+result is added to every node, so all layers are conditioned on $t$. This is followed by three
+pre-norm transformer blocks, each with 4-head self-attention and a per-atom MLP
+($64\to128\to64$), residual connections and SiLU activations. We use SiLU because the score is a
+derivative of the network and the loss differentiates it once more, so the network has to be
+smooth. A final per-atom head (LayerNorm, $64\to64$, SiLU, $64\to1$ without bias) gives one energy
+per atom. The energy of the molecule is their sum, $E_\theta(x,t)=\sum_i\psi(h_i)$, and the score
+is $s_\theta=-\nabla_xE_\theta$, computed with automatic differentiation. Summing makes the energy
+independent of the order of the atoms. Centering makes it invariant to translations. It is not
+invariant to rotations by construction (Section~\ref{sec:rotations}). The model has 112\,704
+parameters, 89\,\% of them in the three transformer blocks.
+
+\paragraph{Training.}
+We train on 50\,000 frames of the training split. Each frame is centered and all coordinates are
+divided by one common factor (0.166\,nm), so that the data has unit variance. The same factor is
+used for every atom and direction, so rotations act on the scaled data in the same way. We use a
+VP-SDE ($\beta$ from 0.1 to 20) and plain denoising score matching with $t\sim U(10^{-3},1)$,
+without the Fokker--Planck term. We train for 40 epochs with batch size 256, AdamW, a cosine
+learning rate from $10^{-3}$ to $10^{-5}$ and gradient clipping at norm 10. We train two models
+that are identical except for the random rotations (Section~\ref{sec:rotations}).
+Figure~\ref{fig:aldp_loss} shows the training curves. The loss is summed over the 66 coordinates.
+It falls from 21.3 to 8.36 (with rotations) and 8.29 (without). The two curves lie on top of
+each other. Most of the decrease happens in the first five epochs, and the curve is flat at the
+end, where the cosine schedule has made the learning rate small.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.5\linewidth]{figures/aldp_loss.png}
+\caption{Training curves (DSM loss, summed over the 66 coordinates) of the graph transformer on
+Alanine Dipeptide, with and without random rotations.}
+\label{fig:aldp_loss}
+\end{figure}
+
+\paragraph{Generated samples.}
+We generate 3\,000 molecules per model with the reverse SDE (Euler--Maruyama, 500 steps from
+$t=1$ to $10^{-3}$) and compare their backbone dihedrals $(\varphi,\psi)$ with 50\,000 frames of
+the test split (Figure~\ref{fig:aldp_rama}). The data occupy almost only $\varphi<0$, with a basin around
+$\psi\approx\pi$ and one around $\psi\approx0$. Both models put samples into these two regions,
+so they have learned where the main conformations are. Their distributions are, however, much
+broader than the data and cover large parts of the plane that the data never visit. In addition,
+about half of the samples lie at $\varphi>0$, in a pattern that roughly repeats the data basins at
+$(-\varphi,-\psi)$. Mirroring a molecule changes the sign of every dihedral, so these samples are
+mirror images (D-alanine) of the molecule in the data. The model has no explicit notion of
+handedness. It has to learn it from the data, and after 40 epochs it has clearly not done so. The
+two models look the same in this plot, so the random rotations make no visible difference to the
+samples. With only 3\,000 samples spread over $64\times64$ bins most bins hold one or two counts,
+which is why the sample panels look grainy and only reach about $2\,\kT$.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/aldp_ramachandran.png}
+\caption{Ramachandran plots ($-\log$ of the $(\varphi,\psi)$ histogram, in $\kT$) of the test data
+(50\,000 frames) and of 3\,000 generated molecules from each model.}
+\label{fig:aldp_rama}
+\end{figure}
+
+In short, the model learns the coarse layout of the conformations but not the fine geometry or
+the handedness of the molecule. The fine geometry is set by the score at small diffusion times,
+the region that is hard to learn (Section~\ref{sec:challenges}). Three changes are
+likely to help. The first is longer training with a longer learning-rate schedule. The second is
+relative position vectors $x_i-x_j$ as edge features, as in Eq.~15 of the paper, so that bond
+lengths become direct inputs instead of having to be inferred. Unlike pure distances, these
+vectors also keep the information that tells the two mirror images apart. The third is the
+Fokker--Planck regularization, which targets exactly the small-$t$ region.
