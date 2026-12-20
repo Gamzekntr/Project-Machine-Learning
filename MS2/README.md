@@ -30,17 +30,20 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-The Alanine Dipeptide data is downloaded on the first run of Milestone 1 and stored in
+The Alanine Dipeptide data is downloaded on the first run (of Milestone 1 or 2) and stored in
 `~/pml-data/` (or in the folder set by `PML_DATA`).
 
 ---
 
 ## How to run
 
+From the repository root:
+
 ```bash
+source MS1/.venv/bin/activate   # the environment from Milestone 1
 cd MS2
-python exe.py --quick    # short test run, a few minutes
-python exe.py            # full run
+python exe.py --quick           # short test run, a few minutes
+python exe.py                   # full run
 ```
 
 - **`--quick`** only checks that everything works. It uses tiny settings, so its numbers mean nothing.
@@ -48,6 +51,9 @@ python exe.py            # full run
 - **The full run** saves its results in `MS2/`. Training takes a long time (the Alanine Dipeptide
   models take about 1.5 hours each). If a trained model (`.pt` file) is already there, it is reused
   and not trained again. Delete the file to train it again.
+- **The trained models are included** (`mb_dsm.pt`, `mb_fp.pt`, `aldp_rot.pt`, `aldp_norot.pt`),
+  so the full run skips training and only runs the sanity checks, the comparison, the simulation
+  and the analysis.
 
 `exe.py` can also be opened in VS Code or Jupyter and run cell by cell.
 
@@ -84,8 +90,14 @@ MS2/
 ├── rotations.py           # random rotations and the equivariance error
 ├── data.py, model.py, langevin.py, mueller_brown.py, metrics.py, viz.py   # from Milestone 1
 │
+├── mb_dsm.pt, mb_fp.pt    # trained toy models (without / with Fokker–Planck)
+├── aldp_rot.pt, aldp_norot.pt   # trained graph transformers (with / without rotations)
+├── mb_simulation.png, aldp_loss.png, aldp_ramachandran.png   # result figures
+│
 └── data/                  # Müller–Brown training samples
 ```
+
+`dihedrals.py` is imported from `../MS1/`, so keep both folders next to each other.
 
 ---
 
