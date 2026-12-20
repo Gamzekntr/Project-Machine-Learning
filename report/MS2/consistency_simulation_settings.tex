@@ -1,0 +1,69 @@
+\subsection{Simulation settings}
+
+\paragraph{Diffusion time $\tmin$.}
+Table~\ref{tab:tmin} shows a clear optimum. Below $\tmin\approx 3\cdot10^{-3}$ nothing changes any
+more, so the error at small times is a property of the model and not of the choice of $\tmin$.
+Increasing $\tmin$ to $0.03$ improves both models, because the energy at slightly larger times
+has better basin heights (Table~\ref{tab:energy}). At $\tmin\ge0.1$ the populations look right,
+but the force now belongs to the noised density $p_t$: barriers are too low (S1 at $3.1$ instead
+of $4.6\,\kT$), the basins are smeared out and the JS distance rises sharply. For every $\tmin$
+the FP model is at least as good as the model without FP.
+
+\begin{table}[h]
+\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+$\tmin$ & $10^{-4}$ & $10^{-3}$ & $10^{-2}$ & $0.03$ & $0.1$ & $0.3$\\
+\midrule
+no FP: JS / pop.\ A & 0.17 / 0.92 & 0.18 / 0.92 & 0.16 / 0.90 & 0.13 / 0.85 & 0.29 / 0.76 & 0.49 / 0.65\\
+FP: JS / pop.\ A & 0.13 / 0.88 & 0.14 / 0.88 & 0.12 / 0.85 & 0.11 / 0.80 & 0.28 / 0.77 & 0.49 / 0.66\\
+\bottomrule
+\end{tabular}
+\caption{JS distance to the exact density and population of basin A (exact: 0.75) as a function
+of $\tmin$. One seed, default integrator settings.}
+\label{tab:tmin}
+\end{table}
+
+\paragraph{Step size.}
+We vary $\Delta t$ at fixed physical length (Table~\ref{tab:dt}). Between $0.0025$ and $0.01$ the
+results do not depend on the step size beyond the seed-to-seed variation, so the discretisation
+is not the source of the inconsistency. At $\Delta t=0.02$ all three force fields fail, the
+analytical one included: the limit is set by the stiffness of the landscape, which the learned
+energy reproduces.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccccc}
+\toprule
+$\Delta t$ & 0.0025 & 0.005 & 0.01 & 0.02 & 0.03\\
+\midrule
+analytical & 0.045 & 0.047 & 0.064 & diverged & diverged\\
+learned, no FP & 0.179 & 0.178 & 0.164 & 0.310 & 0.596\\
+learned, FP & 0.127 & 0.139 & 0.126 & 0.320 & 0.600\\
+\bottomrule
+\end{tabular}
+\caption{JS distance to the exact density for different step sizes, total time 260, one seed.}
+\label{tab:dt}
+\end{table}
+
+\paragraph{Stability.}
+The way the simulations fail is different. With the analytical force the positions overflow: at
+$\Delta t=0.02$, 96\,\% of the saved frames are NaN or infinite, because the M\"uller--Brown force
+grows exponentially away from the minima. The learned force never produced a NaN, even at
+$\Delta t=0.06$, since the gradient of an MLP energy stays bounded. Instead the particles leave
+the region covered by the data and do not come back: at $\Delta t=0.03$ about half of the frames
+lie outside the plotting window, with coordinates up to $|x|\approx18$, while the data lie within
+$|x|<3$. Out there the model was never trained and the force is essentially arbitrary. A learned
+force can thus make a simulation unstable in a quiet way: no error is raised and the trajectory
+is simply wrong. A check of the kind ``is the particle still inside the data region'' is needed in
+addition to the usual NaN check.
+
+\paragraph{Length and convergence.}
+With the analytical force the JS distance follows the sampling-noise floor as the trajectory
+grows: 0.084, 0.070, 0.057 and 0.045 for the first 10, 25, 50 and 100\,\% of the frames, and 0.028
+for a four times longer run (the floor for 400\,000 independent samples is 0.026). The first and
+the second half of each run give the same populations within 0.02. For the learned forces a four
+times longer simulation changes nothing (JS 0.180 and 0.135, population of A 0.918 and 0.874),
+and three seeds agree within 0.01. The simulations are therefore converged, and the difference to
+the reference is a systematic error of the learned force, not a sampling error. One learned-force
+run takes about 25\,s on one CPU core, compared with 3\,s for the analytical force.

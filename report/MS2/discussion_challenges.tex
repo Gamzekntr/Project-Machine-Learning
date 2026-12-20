@@ -1,0 +1,20 @@
+\subsection{Challenges}
+
+A model can sample well and still be a poor force field because the two uses read different
+parts of it. The reverse SDE uses the score at all times $t\in[\tmin,1]$, and how much
+probability goes into each basin is decided at intermediate times, when the noised basins still
+overlap. The simulation uses only the single slice $t=\tmin$ and needs it to be a consistent
+energy everywhere, including between the basins. Our two models have the same sample quality and
+the same final DSM loss (0.40 and 0.39), but different simulations.
+
+Small diffusion times are hard for three reasons. The regression target $-\epsilon/\sigma_t$ is
+very noisy when $\sigma_t$ is small. The noised samples stay next to the data, so the loss
+contains almost no points in the low-density regions that connect the basins. And at small $t$
+the basins are effectively disconnected, so the denoising loss fixes the shape of each basin but
+says almost nothing about their relative height. Table~\ref{tab:energy} shows exactly this: good
+local forces, wrong offsets between the minima.
+
+The FP term addresses the last point. It requires $\partial_t\log p_\theta$ to follow the
+Fokker--Planck equation, which ties the energy at small $t$ to the energy at larger $t$, where
+the basin heights are learned correctly. In our models the RMS weak residual at $t\le0.01$ drops
+from about 36 to about 12, and the offset of basin B from $1.9$ to $1.2\,\kT$.
